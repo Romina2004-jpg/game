@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>La Búsqueda de Aylin (Uriel's Quest)</title>
+    <!-- Incluye Tailwind CSS para un look moderno y limpio, aunque usaremos CSS personalizado para el pixel-art -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Fuente Press Start 2P para el estilo retro -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;700&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a2e; /* Fondo oscuro */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        /* Estilo del contenedor del juego */
+        #game-container {
+            border: 8px solid #333;
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+            border-radius: 8px;
+            background: #242540;
+            padding: 1rem;
+            max-width: 95vw;
+            width: 800px;
+        }
+
+        /* Estilo pixelado para el Canvas */
+        #gameCanvas {
+            image-rendering: optimizeSpeed;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: optimize-contrast;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            display: block;
+            width: 100%;
+            max-width: 600px; /* Tamaño base del canvas */
+            height: auto;
+            border: 4px solid #4a4a6b;
+            background: #1a1a2e;
+        }
+
+        /* Fuente retro para los elementos del juego */
+        .pixel-font {
+            font-family: 'Press Start 2P', cursive;
+            color: #ffda63;
+            text-shadow: 2px 2px #3a3a5e;
+            font-size: 10px;
+        }
+
+        /* Estilo para el contenedor de mensajes */
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80%;
+            max-width: 400px;
+            background-color: #2e2e4e;
+            border: 4px solid #ffda63;
+            border-radius: 6px;
+            padding: 15px;
+            z-index: 100;
+            text-align: center;
+            box-shadow: 0 0 15px rgba(255, 218, 99, 0.4);
+        }
+    </style>
+</head>
+<body class="selection:bg-yellow-400 selection:text-gray-900">
+
+    <div id="game-container" class="space-y-4">
+        
+        <h1 class="text-2xl pixel-font text-center mb-4">La Búsqueda de Aylin</h1>
+
+        <div id="game-ui" class="flex justify-between items-center text-white mb-2 p-2 rounded-lg bg-gray-800 shadow-inner">
+            <div id="health-display" class="flex items-center space-x-2">
+                <span class="pixel-font">HP:</span>
+                <div class="w-32 h-4 border border-red-500 bg-gray-600 rounded">
+                    <div id="hp-bar" class="h-full bg-red-600 transition-all duration-300" style="width: 100%;"></div>
+                </div>
+            </div>
+            <button id="mute-button" class="text-yellow-400 hover:text-yellow-500 transition duration-150">
+                <!-- Icono de sonido (Speaker High) -->
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                </svg>
+            </button>
+        </div>
+
+        <!-- El Canvas es el área de juego -->
+        <canvas id="gameCanvas" width="600" height="600"></canvas>
+
+        <div id="instructions" class="text-xs text-gray-400 text-center mt-4">
+            <span class="pixel-font">Controles:</span> ⬅️⬆️⬇️➡️ Mover | **Espacio** Atacar / Interactuar
+        </div>
+    </div>
+
+    <!-- Contenedor de mensajes de diálogo / estado -->
+    <div id="message-box" class="hidden">
+        <p id="message-text" class="pixel-font text-yellow-400 text-sm mb-3"></p>
+        <button id="close-message" class="pixel-font bg-yellow-400 text-gray-900 px-4 py-1 rounded hover:bg-yellow-500 transition duration-150">OK</button>
+    </div>
+
+    <!-- Cargar Tone.js para sonidos simples -->
+    <script src="https://unpkg.com/tone@14.9.15/build/Tone.js"></script>
+
+    <script>
+        // =========================================================================
+        // Configuración y Variables Globales
+        // =========================================================================
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const TILE_SIZE = 24; // Tamaño base del pixel/tile
+        const CANVAS_WIDTH = 600;
+        const CANVAS_HEIGHT = 600;
+        const GRID_SIZE = 25; // 25x25 tiles (600px / 24px)
+        const MAP_WIDTH = GRID_SIZE * TILE_SIZE;
+        // MAP_HEIGHT ajustado a 4 pantallas (100 tiles) para más escenarios
+        const MAP_HEIGHT = 100 * TILE_SIZE; 
+        const SCREEN_TILES = 25; // Número de tiles visibles por pantalla (25x25)
+
+        let lastTime = 0;
+        const FPS = 10; // Velocidad de animación de sprites (10 frames por segundo)
+        let frameCounter = 0;
+        let gameTime = 0;
+        let gameState = 'START';
+        let isMuted = false;
+        
+        // NUEVA VARIABLE: Para limitar el sonido de impacto y evitar errores de Tone.js
+        let lastImpactTime = 0; 
+
+        // Variables de la cámara/vista
+        let cameraX = 0; // Offset del mapa en X
+        let cameraY = 0; // Offset del mapa en Y
+
+        // Paleta de colores retro con tonos para personajes humanos
+        const COLORS = {
+            GRASS: '#387c47',    // Bosque/Hierba (Inicial)
+            DIRT: '#5e4e3a',     // Camino de Tierra
+            STONE: '#6b6b6b',    // Ladrillo/Piedra
+            WALL: '#454545',     // Muro Colisionable
+            WATER: '#304b78',    // Foso
+            PLAYER: '#e8e63b',   // URIEL (Túnica Dorada)
+            SKIN: '#f7c290',     // Color de piel
+            HAIR: '#a0522d',     // Cabello
+            ALLY: '#5cb85c',     // Aliados (Túnica Verde)
+            TARGET: '#e74c3c',   // AYLIN (Túnica Roja)
+            BOSS: '#8e44ad',     // Jefe (Púrpura, Guardián de Piedra)
+            BOSS_EYE: '#330000', // Ojo del jefe
+            ATTACK: '#ffffff',   // Blanco
+            TEXT: '#ffda63'      // Texto Amarillo Brillante
+        };
+
+        // =========================================================================
+        // Audio (Tone.js)
+        // =========================================================================
+
+        const synth = new Tone.Synth().toDestination();
+        const blip = new Tone.MembraneSynth({
+            "envelope": {
+                "attack": 0.001,
+                "decay": 0.2,
+                "sustain": 0.01,
+                "release": 0.1,
+            },
+            "octaves": 4,
+            "pitchDecay": 0.05
+        }).toDestination();
+
+        const hit = new Tone.NoiseSynth({
+            "noise": { "type": "white" },
+            "envelope": { "attack": 0.001, "decay": 0.15, "sustain": 0 }
+        }).toDestination();
+
+        function playSound(type) {
+            if (isMuted) return;
+
+            if (Tone.context.state !== 'running') {
+                Tone.start();
+            }
+
+            const now = Tone.context.now(); 
+
+            try {
+                // APLICAR LÍMITE DE FRECUENCIA PARA EL IMPACTO (Fix para Tone.js)
+                if (type === 'impact') {
+                    if (Date.now() - lastImpactTime < 50) { // Limita a 1 impacto cada 50ms
+                        return;
+                    }
+                    lastImpactTime = Date.now(); // Actualiza el tiempo del último impacto
+                }
+
+                switch (type) {
+                    case 'move':
+                        if (frameCounter % 5 === 0) synth.triggerAttackRelease("C3", "32n", now, 0.1);
+                        break;
+                    case 'interact':
+                        blip.triggerAttackRelease("C5", "16n", now);
+                        break;
+                    case 'swing': // Sonido al balancear la espada (ataque en falso)
+                        hit.triggerAttackRelease("32n", now); 
+                        break;
+                    case 'impact': // Sonido al golpear al Boss o romper un Muro
+                        hit.triggerAttackRelease("16n", now);
+                        break;
+                    case 'hurt':
+                        synth.triggerAttackRelease("A3", "16n", now, 0.8);
+                        break;
+                    case 'win':
+                        synth.triggerAttackRelease(["C5", "E5", "G5"], "4n", now);
+                        break;
+                }
+            } catch (error) {
+                console.error("Error playing sound:", error);
+            }
+        }
+
+        // =========================================================================
+        // Entidades del Juego (Player, NPC, Enemy)
+        // =========================================================================
+
+        class Entity {
+            constructor(name, x, y, color, type = 'npc') {
+                this.name = name;
+                this.x = x;
+                this.y = y;
+                this.w = TILE_SIZE;
+                this.h = TILE_SIZE;
+                this.color = color; // Color de la túnica/ropa
+                this.type = type;
+                this.isAttacking = false;
+                this.health = 3;
+                this.maxHealth = 3;
+                this.isAlive = true;
+                this.dialogue = "¡Hola! Soy un habitante. No hay mucho que decir.";
+                this.speed = 4; // Velocidad de movimiento en píxeles
+                this.direction = 'down';
+                this.attackTimer = 0;
+                this.isMoving = false;
+            }
+
+            draw() {
+                if (!this.isAlive) return;
+
+                // Las coordenadas de dibujo se ajustan por el offset de la cámara
+                const px = this.x - cameraX;
+                const py = this.y - cameraY;
+
+                // Si la entidad está fuera de la pantalla, no la dibujamos
+                if (px < -this.w || px > CANVAS_WIDTH || py < -this.h || py > CANVAS_HEIGHT) return;
+
+                // Animación de caminar: offset vertical para simular el movimiento de los pies
+                let footOffset = 0;
+                if (this.isMoving) {
+                    footOffset = (frameCounter % 6 < 3) ? 1 : -1; // Desplazamiento de +/- 1px
+                }
+
+                // ----------------------------------------------------
+                // Dibujo del Sprite estilo Pixel Art (24x24)
+                // ----------------------------------------------------
+
+                // 1. Cuerpo/Túnica (16x16)
+                ctx.fillStyle = this.color;
+                ctx.fillRect(px + 4, py + 8, 16, 16);
+
+                // 2. Brazos/Manos (posición neutral)
+                ctx.fillStyle = COLORS.SKIN;
+                ctx.fillRect(px + 2, py + 10, 4, 4);  // Brazo Izquierdo
+                ctx.fillRect(px + 18, py + 10, 4, 4); // Brazo Derecho
+
+                // 3. Cabeza (8x8)
+                ctx.fillStyle = COLORS.SKIN;
+                ctx.fillRect(px + 8, py + 2, 8, 8);
+
+                // 4. Cabello/Gorro (simple)
+                ctx.fillStyle = COLORS.HAIR;
+                ctx.fillRect(px + 6, py + 0, 12, 4);
+
+                // 5. Ojos
+                ctx.fillStyle = 'black';
+                if (this.direction === 'down' || this.direction === 'up') {
+                    ctx.fillRect(px + 9, py + 5, 2, 2); // Ojo izquierdo frontal
+                    ctx.fillRect(px + 13, py + 5, 2, 2); // Ojo derecho frontal
+                } else if (this.direction === 'left') {
+                    ctx.fillRect(px + 9, py + 5, 2, 2); // Solo ojo izquierdo visible
+                } else if (this.direction === 'right') {
+                    ctx.fillRect(px + 13, py + 5, 2, 2); // Solo ojo derecho visible
+                }
+
+                // 6. Pies/Animación de Caminar (4x4)
+                ctx.fillStyle = COLORS.DIRT; // Botas
+                ctx.fillRect(px + 6, py + 20 + footOffset, 4, 4);
+                ctx.fillRect(px + 14, py + 20 - footOffset, 4, 4);
+                
+                // Extra para Aylin (distintivo de objetivo)
+                if (this.name === 'Aylin' && !boss.isAlive) {
+                    ctx.fillStyle = COLORS.TEXT;
+                    ctx.fillRect(px + 10, py - 4, 4, 4); // Corazón/distintivo arriba
+                }
+
+                // Dibujar arma si está atacando
+                if (this.isAttacking) {
+                    this.drawAttack();
+                }
+
+                // Dibujar nombre
+                ctx.fillStyle = COLORS.TEXT;
+                ctx.font = '8px Press Start 2P';
+                ctx.textAlign = 'center';
+                // Usar un nombre corto para el jefe para que quepa en el pixel art
+                const displayName = this.name === 'Freddy Fasber' ? 'Freddy' : this.name;
+                ctx.fillText(displayName, this.x + this.w / 2 - cameraX, this.y - 4 - cameraY);
+            }
+
+            drawAttack() {
+                if (this.attackTimer <= 0) {
+                    this.isAttacking = false;
+                    return;
+                }
+
+                let attackArea = { x: this.x, y: this.y, w: this.w, h: this.h };
+                const swingSize = TILE_SIZE * 0.75;
+
+                // Definir el área de ataque basada en la dirección
+                switch (this.direction) {
+                    case 'up':
+                        attackArea = { x: this.x, y: this.y - swingSize, w: this.w, h: swingSize };
+                        break;
+                    case 'down':
+                        attackArea = { x: this.x, y: this.y + this.h, w: this.w, h: swingSize };
+                        break;
+                    case 'left':
+                        attackArea = { x: this.x - swingSize, y: this.y, w: swingSize, h: this.h };
+                        break;
+                    case 'right':
+                        attackArea = { x: this.x + this.w, y: this.y, w: swingSize, h: this.h };
+                        break;
+                }
+
+                ctx.fillStyle = COLORS.ATTACK + '80'; // Blanco semi-transparente
+                // Ajustar el dibujo por la cámara
+                ctx.fillRect(attackArea.x - cameraX, attackArea.y - cameraY, attackArea.w, attackArea.h);
+
+                // Detección de impacto
+                if (this.name === 'Uriel') {
+                    // La detección de impacto y rotura de bloques se realiza aquí
+                    checkPlayerAttack(attackArea);
+                }
+            }
+        }
+
+        // Clase especial para el Boss (Ahora Freddy Fasber)
+        class Boss extends Entity {
+            // CAMBIO: Nombre del jefe a Freddy Fasber
+            constructor(x, y, dialogue) {
+                super('Freddy Fasber', x, y, COLORS.BOSS, 'boss');
+                this.w = TILE_SIZE * 3;
+                this.h = TILE_SIZE * 3;
+                this.maxHealth = 10;
+                this.health = 10;
+                this.dialogue = dialogue;
+                this.damage = 1;
+                this.patrolDirection = 'right';
+                this.speed = 2;
+                this.attackCooldown = 0;
+                this.startX = x; // Guardar posición inicial para patrulla
+            }
+
+            draw() {
+                if (!this.isAlive) {
+                    // Dibujar escombros si está muerto (ajustado por cámara)
+                    ctx.fillStyle = COLORS.STONE;
+                    ctx.fillRect(this.x + TILE_SIZE - cameraX, this.y + TILE_SIZE - cameraY, TILE_SIZE, TILE_SIZE);
+                    return;
+                }
+
+                const px = this.x - cameraX;
+                const py = this.y - cameraY;
+
+                if (px < -this.w || px > CANVAS_WIDTH || py < -this.h || py > CANVAS_HEIGHT) return;
+
+                // 1. Estructura principal del Guardián (3x3 tiles)
+                ctx.fillStyle = this.color; // Púrpura/Piedra Mágica
+                ctx.fillRect(px + 8, py + 8, this.w - 16, this.h - 16);
+
+                // 2. Alas/Cuernos (simple, estilo piedra)
+                ctx.fillStyle = COLORS.STONE;
+                ctx.fillRect(px, py + TILE_SIZE, 8, TILE_SIZE); // Ala izquierda
+                ctx.fillRect(px + this.w - 8, py + TILE_SIZE, 8, TILE_SIZE); // Ala derecha
+
+                // 3. Ojo central o Gema (rojo oscuro)
+                ctx.fillStyle = COLORS.BOSS_EYE;
+                ctx.fillRect(px + this.w / 2 - 6, py + this.h / 2 - 6, 12, 12);
+                
+                // 4. Brillo del ojo
+                ctx.fillStyle = 'red';
+                ctx.fillRect(px + this.w / 2 - 2, py + this.h / 2 - 2, 4, 4);
+
+                // 5. Dibujar barra de salud del Boss
+                const hpWidth = this.w;
+                const currentHpWidth = (this.health / this.maxHealth) * hpWidth;
+                ctx.fillStyle = 'black';
+                ctx.fillRect(px, py - 12, hpWidth, 8);
+                ctx.fillStyle = 'red';
+                ctx.fillRect(px, py - 12, currentHpWidth, 8);
+            }
+
+            update(player) {
+                if (!this.isAlive || gameState !== 'PLAYING') return;
+
+                const dx = player.x - this.x;
+                const dy = player.y - this.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                // IA: Perseguir si está cerca
+                if (distance < TILE_SIZE * 8) {
+                    let nextX = this.x;
+                    let nextY = this.y;
+
+                    if (Math.abs(dx) > Math.abs(dy)) {
+                        nextX += dx > 0 ? this.speed : -this.speed;
+                    } else {
+                        nextY += dy > 0 ? this.speed : -this.speed;
+                    }
+
+                    // Chequeo de colisión
+                    if (!isColliding(nextX, nextY, this.w, this.h)) {
+                        this.x = nextX;
+                        this.y = nextY;
+                    }
+
+                    // IA: Ataque simple si está en rango
+                    this.attackCooldown = Math.max(0, this.attackCooldown - 1);
+                    if (distance < TILE_SIZE * 1.5 && this.attackCooldown === 0) {
+                        this.attack(player);
+                        this.attackCooldown = 60; // 1 segundo de cooldown
+                    }
+                } else {
+                    // IA: Patrulla simple
+                    this.patrol();
+                }
+
+                // Comprobar colisión con el jugador para daño por contacto
+                if (checkCollision(this, player) && this.attackCooldown === 0) {
+                     this.attackCooldown = 30; // Pequeño delay para daño por contacto
+                     player.takeDamage(this.damage);
+                     playSound('hurt');
+                }
+            }
+
+            patrol() {
+                let nextX = this.x;
+                const patrolDistance = TILE_SIZE * 4;
+
+                if (this.patrolDirection === 'right') {
+                    nextX += this.speed / 2;
+                    if (nextX > this.startX + patrolDistance) {
+                        this.patrolDirection = 'left';
+                    }
+                } else {
+                    nextX -= this.speed / 2;
+                    if (nextX < this.startX - patrolDistance) {
+                        this.patrolDirection = 'right';
+                    }
+                }
+
+                if (!isColliding(nextX, this.y, this.w, this.h)) {
+                    this.x = nextX;
+                } else {
+                    // Si choca, cambia de dirección
+                    this.patrolDirection = this.patrolDirection === 'right' ? 'left' : 'right';
+                }
+            }
+
+            attack(target) {
+                // Ataque directo al jugador (reducir salud)
+                target.takeDamage(this.damage);
+                playSound('hurt');
+            }
+
+            takeDamage(amount) {
+                if (!this.isAlive) return;
+                this.health -= amount;
+                if (this.health <= 0) {
+                    this.health = 0;
+                    this.isAlive = false;
+                    showMessage("¡Has derrotado a Freddy Fasber! La Sombra se disipa. ¡Encuentra a Aylin!");
+                    playSound('win');
+                }
+            }
+        }
+
+        // =========================================================================
+        // Mapa y Colisiones - Estructura de Castillo/Dungeon (100 tiles de alto, 4 pantallas)
+        // =========================================================================
+
+        /*
+            El mapa ahora es 25x100 tiles (4 pantallas completas).
+            
+            0: Hierba (GRASS) - Libre 
+            1: Muro/Piedra (WALL) - Colisionable 
+            2: Agua (WATER) - Colisionable 
+            3: Tierra/Camino (DIRT) - Libre
+            4: Antorcha (STONE) - Decoración/Iluminación
+            
+            Pantalla 0 (0-24): Bosque/Pueblo (Inicio)
+            Pantalla 1 (25-49): Foso/Catacumbas (Trampas de agua y pasajes estrechos)
+            Pantalla 2 (50-74): El Laberinto de Piedra (Muchos muros)
+            Pantalla 3 (75-99): Cámara del Jefe (Freddy Fasber y Aylin)
+        */
+        const map = [
+            // =========================================================================
+            // PANTALLA 0: EL PUEBLO Y EL BOSQUE
+            // =========================================================================
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 0
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], // 1
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], // 2
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 3 (Inicio Uriel)
+            [1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1], // 4
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 5 (Luis)
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 6 (Javier)
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 7
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 8 
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 9
+            [1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1], // 10
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 11
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 12
+            // Pasaje de tierra para evitar que el personaje se quede atascado en el agua
+            [1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 1], // 13 (Foso/Trampa - Pasaje en el centro)
+            [1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 1], // 14
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 15
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 16 (Pasaje)
+            [1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1], // 17
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 18
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 19
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 20 (Omar)
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 21
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1], // 22
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 23
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 24 (Transición a Pantalla 1)
+
+            // =========================================================================
+            // PANTALLA 1: FOSO Y CATACUMBAS
+            // =========================================================================
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 25
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 26
+            [1, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1], // 27
+            [1, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 1], // 28
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 29
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 30
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 31
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 32
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 33
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 34
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 35 (Javier)
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 36
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 37
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 38
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 39
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 40
+            [1, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1], // 41
+            [1, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 1], // 42
+            [1, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1], // 43
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 44
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 45
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 46
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 47
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 48
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 49 (Transición a Pantalla 2)
+
+            // =========================================================================
+            // PANTALLA 2: EL LABERINTO DE PIEDRA
+            // =========================================================================
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 50
+            [1, 3, 3, 3, 3, 3, 3, 3, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1, 3, 3, 3, 3, 3, 1], // 51
+            [1, 3, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 1, 3, 1], // 52
+            [1, 3, 1, 0, 0, 0, 1, 3, 1, 3, 1, 0, 0, 0, 0, 0, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 53
+            [1, 3, 1, 0, 0, 0, 1, 3, 1, 3, 1, 0, 0, 0, 0, 0, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 54
+            [1, 3, 1, 1, 1, 0, 1, 3, 1, 3, 1, 1, 1, 1, 1, 0, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 55
+            [1, 3, 0, 0, 1, 0, 1, 3, 1, 3, 0, 0, 0, 0, 1, 0, 1, 3, 1, 3, 0, 0, 1, 3, 1], // 56
+            [1, 3, 0, 0, 1, 0, 1, 3, 1, 3, 0, 0, 0, 0, 1, 0, 1, 3, 1, 3, 0, 0, 1, 3, 1], // 57
+            [1, 3, 1, 1, 1, 0, 1, 3, 1, 3, 1, 1, 1, 0, 1, 0, 1, 3, 1, 3, 1, 1, 1, 3, 1], // 58
+            [1, 3, 1, 0, 0, 0, 1, 3, 1, 3, 1, 0, 1, 0, 1, 0, 1, 3, 1, 3, 0, 0, 1, 3, 1], // 59
+            [1, 3, 1, 0, 0, 0, 1, 3, 3, 3, 1, 0, 1, 0, 1, 0, 1, 3, 3, 3, 0, 0, 1, 3, 1], // 60 (Kevo)
+            [1, 3, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 61
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 62
+            [1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 63
+            [1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 0, 1, 3, 1], // 64
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1, 3, 1, 0, 1, 3, 1], // 65
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 0, 1, 3, 1], // 66
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1, 3, 1], // 67
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1, 3, 1], // 68
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 1, 3, 1], // 69
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 70
+            [1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 71
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], // 72
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], // 73
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 74 (Transición a Pantalla 3)
+
+            // =========================================================================
+            // PANTALLA 3: CÁMARA DEL JEFE (FREDDY FASBER)
+            // =========================================================================
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 75
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 76
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 77
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 78
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 79
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 80
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 81
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 82
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 83
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 84
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 85 (Freddy Fasber - Boss)
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 86
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 87
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 88
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 89
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 90 (Isa)
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 91
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 92
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 93
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 94
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 95
+            [1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1], // 96
+            [1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1], // 97 (Aylin y Kevo)
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 98
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], // 99 (Final del mapa)
+        ];
+
+
+        function getTileColor(tileValue) {
+            switch (tileValue) {
+                case 0: return COLORS.GRASS;
+                case 1: return COLORS.WALL;
+                case 2: return COLORS.WATER;
+                case 3: return COLORS.DIRT;
+                case 4: return COLORS.STONE; // Usamos STONE para la Antorcha/Decoración
+                default: return 'black';
+            }
+        }
+        
+        // La colisión solo debe activarse con Muros (1) y Agua (2)
+        function isCollisionTile(tileValue) {
+            return tileValue === 1 || tileValue === 2; 
+        }
+
+        function isColliding(x, y, w, h) {
+            // Revisa las 4 esquinas del área de la entidad
+            // Ajuste para chequear un poco hacia adentro de la hitbox para evitar que el personaje se "pegue" a la pared
+            const padding = 2; 
+            const corners = [
+                [x + padding, y + padding],
+                [x + w - padding, y + padding],
+                [x + padding, y + h - padding],
+                [x + w - padding, y + h - padding]
+            ];
+
+            for (const [cx, cy] of corners) {
+                // Previene desbordamiento fuera del mapa
+                if (cx < 0 || cy < 0 || cx >= MAP_WIDTH || cy >= MAP_HEIGHT) {
+                    return true;
+                }
+
+                // Coordenadas del tile
+                const tileX = Math.floor(cx / TILE_SIZE);
+                const tileY = Math.floor(cy / TILE_SIZE);
+
+                // Asegurarse de no exceder los límites del array
+                if (tileY >= 0 && tileY < map.length && tileX >= 0 && tileX < map[0].length) {
+                    if (isCollisionTile(map[tileY][tileX])) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.w &&
+                   rect1.x + rect1.w > rect2.x &&
+                   rect1.y < rect2.y + rect2.h &&
+                   rect1.y + rect1.h > rect2.y;
+        }
+
+        function checkPlayerAttack(attackArea) {
+            // 1. Revisa si el ataque del jugador golpea al Boss
+            if (boss.isAlive && checkCollision(attackArea, boss)) {
+                boss.takeDamage(1);
+                // Llama a playSound('impact'). El limitador global en playSound se encarga del spam.
+                playSound('impact'); 
+            }
+
+            // 2. Rotura de bloques (Muros)
+            // Calculamos qué tiles toca el área de ataque
+            const tileX1 = Math.floor(attackArea.x / TILE_SIZE);
+            const tileY1 = Math.floor(attackArea.y / TILE_SIZE);
+            const tileX2 = Math.floor((attackArea.x + attackArea.w) / TILE_SIZE);
+            const tileY2 = Math.floor((attackArea.y + attackArea.h) / TILE_SIZE);
+
+            for (let y = tileY1; y <= tileY2; y++) {
+                for (let x = tileX1; x <= tileX2; x++) {
+                    if (y >= 0 && y < map.length && x >= 0 && x < map[0].length) {
+                        // Si el tile es un Muro (1), intentar romperlo
+                        if (map[y][x] === 1) {
+                            // 20% de probabilidad de romper el muro por golpe (para simular un 'romper muchas veces')
+                            if (Math.random() < 0.2) { 
+                                map[y][x] = 3; // Cambiar el muro a Camino (DIRT)
+                                playSound('impact'); // <-- Reproducir sonido de impacto/rotura
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
+        // Inicialización de Entidades
+        // =========================================================================
+
+        const uriel = new Entity('Uriel', TILE_SIZE * 12, TILE_SIZE * 3, COLORS.PLAYER, 'player'); // Posición inicial en el camino
+        uriel.maxHealth = 5;
+        uriel.health = 5;
+        uriel.takeDamage = function(amount) {
+            this.health = Math.max(0, this.health - amount);
+            updateHealthBar();
+            if (this.health === 0) {
+                this.isAlive = false;
+                gameState = 'GAMEOVER';
+                showMessage("¡Uriel ha caído! La Sombra ha ganado. Presiona ESPACIO para reiniciar la aventura.", true);
+            }
+        };
+
+        const aylin = new Entity('Aylin', TILE_SIZE * 12, TILE_SIZE * 97, COLORS.TARGET, 'target'); // Posición final (Pantalla 3)
+        aylin.dialogue = "¡Uriel, eres mi héroe! El horrible Freddy Fasber ha caído. ¡Gracias por liberar al reino!";
+
+        // NPCs Aliados con diálogos de Lore/Consejos
+        const npcs = [
+            new Entity('Luis', TILE_SIZE * 5, TILE_SIZE * 5, COLORS.ALLY, 'ally'), // Pantalla 0
+            new Entity('Omar', TILE_SIZE * 20, TILE_SIZE * 20, COLORS.ALLY, 'ally'), // Pantalla 0
+            new Entity('Javier', TILE_SIZE * 5, TILE_SIZE * 35, COLORS.ALLY, 'ally'), // Pantalla 1
+            new Entity('Kevo', TILE_SIZE * 15, TILE_SIZE * 60, COLORS.ALLY, 'ally'), // Pantalla 2
+            new Entity('Isa', TILE_SIZE * 22, TILE_SIZE * 90, COLORS.ALLY, 'ally') // Pantalla 3 (Cerca del Boss)
+        ];
+
+        // Diálogos actualizados, incluyendo la pista de rotura de bloques
+        npcs[0].dialogue = "Uriel, el castillo es grande. ¡El camino está bloqueado por **Muros Débiles**! Ciertos muros deben romperse. ¡Intenta golpearlos con tu espada (ESPACIO)!"; 
+        npcs[1].dialogue = "Las Catacumbas (Pantalla 1) tienen trampas de agua. No toques el azul oscuro. ¡Sigue el camino de tierra, o usa tu fuerza para abrir tu propia ruta!";
+        npcs[2].dialogue = "¡Aguas! ¡Estás en las Catacumbas! El Laberinto de Piedra (Pantalla 2) está al sur. Es un camino complicado. ¡Recuerda, algunos muros son frágiles!"; 
+        npcs[3].dialogue = "Este Laberinto (Pantalla 2) requiere paciencia. Si te encuentras sin salida, revisa los muros. ¡Freddy Fasber te espera!"; 
+        npcs[4].dialogue = "¡Uriel, estás tan cerca! Freddy Fasber es lento, pero su ataque tiene un alcance sorpresivo. Golpea y retrocede para evadir. ¡La Princesa Aylin está en el muro sur!";
+
+        // Jefe Final
+        const boss = new Boss(TILE_SIZE * 12, TILE_SIZE * 85, "¡JAJAJA! Soy Freddy Fasber, la sombra de la discordia. ¡Tu búsqueda termina aquí, Héroe tonto!"); 
+        boss.startX = boss.x; // Punto de inicio para la patrulla
+
+        const allEntities = [uriel, aylin, boss, ...npcs];
+
+        // =========================================================================
+        // Control de Input, UI y Lógica del Juego
+        // =========================================================================
+
+        const keys = {};
+
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+
+            // Prevenir el scroll con las flechas o espacio
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        const messageBox = document.getElementById('message-box');
+        const messageText = document.getElementById('message-text');
+        const closeMessageButton = document.getElementById('close-message');
+        const hpBar = document.getElementById('hp-bar');
+        const muteButton = document.getElementById('mute-button');
+
+        function showMessage(text, isGameOver = false) {
+            messageText.textContent = text;
+            messageBox.classList.remove('hidden');
+            gameState = isGameOver ? 'GAMEOVER' : 'PAUSED';
+        }
+
+        closeMessageButton.addEventListener('click', () => {
+            messageBox.classList.add('hidden');
+            if (gameState === 'PAUSED') {
+                gameState = 'PLAYING';
+            }
+        });
+
+        function updateHealthBar() {
+            const percent = (uriel.health / uriel.maxHealth) * 100;
+            hpBar.style.width = `${percent}%`;
+            hpBar.style.backgroundColor = percent > 50 ? '#10b981' : (percent > 20 ? '#fbbf24' : '#ef4444');
+        }
+
+        muteButton.addEventListener('click', () => {
+            isMuted = !isMuted;
+            const icon = muteButton.querySelector('svg');
+            icon.innerHTML = isMuted
+                ? '<path d="M11 5L6 9H2V15H6L11 19V5z" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.5 10.5C18.5 11.5 18.5 12.5 17.5 13.5" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' // Speaker Off/Low
+                : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>'; // Speaker High
+        });
+
+
+        function update() {
+            if (gameState !== 'PLAYING') {
+                if (gameState === 'START' && keys[' ']) {
+                    gameState = 'PLAYING';
+                    messageBox.classList.add('hidden');
+                    playSound('interact');
+                } else if (gameState === 'GAMEOVER' && keys[' ']) {
+                    resetGame();
+                    gameState = 'PLAYING';
+                    messageBox.classList.add('hidden');
+                }
+                return;
+            }
+
+            // ------------------------------------
+            // 1. Movimiento del Jugador
+            // ------------------------------------
+            let newX = uriel.x;
+            let newY = uriel.y;
+            uriel.isMoving = false;
+
+            if (keys['ArrowUp']) {
+                newY -= uriel.speed;
+                uriel.direction = 'up';
+                uriel.isMoving = true;
+            } else if (keys['ArrowDown']) {
+                newY += uriel.speed;
+                uriel.direction = 'down';
+                uriel.isMoving = true;
+            } else if (keys['ArrowLeft']) {
+                newX -= uriel.speed;
+                uriel.direction = 'left';
+                uriel.isMoving = true;
+            } else if (keys['ArrowRight']) {
+                newX += uriel.speed;
+                uriel.direction = 'right';
+                uriel.isMoving = true;
+            }
+
+            if (uriel.isMoving) {
+                // Chequeo de colisión antes de mover
+                if (!isColliding(newX, newY, uriel.w, uriel.h)) {
+                    // Asignar las nuevas posiciones si no hay colisión
+                    uriel.x = newX;
+                    uriel.y = newY;
+                }
+                // playSound('move'); // Demasiado ruidoso, se desactiva
+            }
+
+            // ------------------------------------
+            // 2. Transición de Pantalla (Efecto Cámara Zelda)
+            // ------------------------------------
+            const screenHeight = SCREEN_TILES * TILE_SIZE; // 600px
+
+            // Si Uriel se mueve a la parte inferior de la pantalla actual
+            if (uriel.y >= cameraY + screenHeight - uriel.h / 2 && cameraY < MAP_HEIGHT - screenHeight) {
+                cameraY += screenHeight;
+                uriel.y = cameraY + uriel.h / 2; // Reposiciona a Uriel en la parte superior de la nueva pantalla
+            } 
+            // Si Uriel se mueve a la parte superior de la pantalla actual (y no es la primera)
+            else if (uriel.y <= cameraY + uriel.h / 2 && cameraY > 0) {
+                cameraY -= screenHeight;
+                uriel.y = cameraY + screenHeight - uriel.h / 2; // Reposiciona a Uriel en la parte inferior de la nueva pantalla
+            }
+            
+            // Asegurar que la cámara esté dentro de los límites
+            cameraY = Math.max(0, Math.min(cameraY, MAP_HEIGHT - screenHeight));
+
+
+            // ------------------------------------
+            // 3. Ataque / Interacción (Tecla Espacio)
+            // ------------------------------------
+            if (keys[' ']) {
+                if (!uriel.isAttacking && uriel.attackTimer === 0) {
+                    uriel.isAttacking = true;
+                    uriel.attackTimer = 10; // Duración del ataque
+
+                    // Chequear interacción con NPCs
+                    let interactionFound = false;
+                    const checkInteraction = (entity) => {
+                        // Rango de interacción aumentado a 2.5 tiles para mayor accesibilidad
+                        const INTERACTION_RANGE = TILE_SIZE * 2.5; 
+                        // Distancia en coordenadas del mapa
+                        const dist = Math.sqrt(Math.pow(uriel.x - entity.x, 2) + Math.pow(uriel.y - entity.y, 2));
+                        
+                        if (dist < INTERACTION_RANGE) {
+                             showMessage(`[${entity.name}]: ${entity.dialogue}`);
+                             interactionFound = true;
+                             return true;
+                        }
+                        return false;
+                    };
+
+                    // Intenta interactuar con Aylin primero (solo si el boss está muerto)
+                    if (!boss.isAlive && checkInteraction(aylin)) {
+                        gameState = 'WIN';
+                        return; // Gana y sale
+                    }
+
+                    // Intenta interactuar con NPCs
+                    npcs.some(npc => checkInteraction(npc));
+                    
+                    // Si no hubo interacción ni se interactuó con un NPC, reproducir el sonido de swing (ataque fallido/aire)
+                    if (!interactionFound) {
+                        playSound('swing'); // Reproduce el sonido de swing aquí
+                    }
+                }
+                keys[' '] = false; // Solo permite una pulsación por interacción/ataque
+            }
+
+
+            // 4. Actualizar Estados
+            uriel.attackTimer = Math.max(0, uriel.attackTimer - 1);
+            if (uriel.attackTimer === 0) {
+                uriel.isAttacking = false;
+            }
+
+            // 5. Actualizar Boss
+            boss.update(uriel);
+
+            // 6. Comprobar si Aylin ha sido rescatada
+            if (gameState === 'WIN') {
+                showMessage("¡VICTORIA! El reino está a salvo. Has demostrado ser el verdadero Héroe de la Leyenda. Presiona ESPACIO para reiniciar.", true);
+            }
+        }
+
+        function drawMap() {
+            // Dibujar solo los tiles visibles dentro de la vista de la cámara
+            const startTileY = Math.floor(cameraY / TILE_SIZE);
+            const endTileY = startTileY + SCREEN_TILES;
+            const screenTileX = GRID_SIZE; 
+            
+            for (let y = startTileY; y < endTileY && y < map.length; y++) {
+                for (let x = 0; x < screenTileX; x++) {
+                    const tileValue = map[y][x];
+                    
+                    // Posición de dibujo en la pantalla (ajustada por la cámara)
+                    const drawX = x * TILE_SIZE;
+                    const drawY = (y - startTileY) * TILE_SIZE; 
+
+                    ctx.fillStyle = getTileColor(tileValue);
+                    ctx.fillRect(drawX, drawY, TILE_SIZE, TILE_SIZE);
+
+                    // Pequeños detalles para los muros para dar textura de castillo
+                    if (tileValue === 1) {
+                        ctx.fillStyle = COLORS.STONE;
+                        ctx.fillRect(drawX + 2, drawY + 2, 4, 4);
+                        ctx.fillRect(drawX + 18, drawY + 18, 4, 4);
+                    }
+                    // Detalle de la antorcha (decoración)
+                     if (tileValue === 4) {
+                        ctx.fillStyle = COLORS.TEXT; // Llama amarilla
+                        ctx.fillRect(drawX + 10, drawY + 6, 4, 4);
+                        ctx.fillStyle = COLORS.HAIR; // Palo/soporte
+                        ctx.fillRect(drawX + 10, drawY + 10, 4, 10);
+                    }
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            drawMap();
+
+            // Dibujar todas las entidades (la lógica de draw ya ajusta por cameraX/Y)
+            allEntities.forEach(entity => entity.draw());
+
+            // Dibujar mensaje inicial o final si aplica
+            if (gameState === 'START') {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+                ctx.fillStyle = COLORS.TEXT;
+                ctx.font = '12px Press Start 2P';
+                ctx.textAlign = 'center';
+                ctx.fillText("LA LEYENDA DE URIEL", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 80);
+                
+                // Instrucciones de control visibles en el inicio
+                ctx.font = '10px Press Start 2P';
+                ctx.fillText("CONTROLES", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 30);
+                ctx.font = '8px Press Start 2P';
+                ctx.fillText("⬅️⬆️⬇️➡️  MOVER", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 5);
+                ctx.fillText("ESPACIO ATACAR / HABLAR / ROMPER", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 15);
+                
+                ctx.font = '8px Press Start 2P';
+                ctx.fillText("Busca a Aylin, encerrada por Freddy Fasber.", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 60);
+                ctx.fillText("Presiona ESPACIO para comenzar tu aventura", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 90);
+            } else if (gameState === 'GAMEOVER') {
+                ctx.fillStyle = 'rgba(100, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+                ctx.fillStyle = COLORS.TEXT;
+                ctx.font = '16px Press Start 2P';
+                ctx.textAlign = 'center';
+                ctx.fillText("GAME OVER", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+                ctx.font = '8px Press Start 2P';
+                ctx.fillText("Presiona ESPACIO para reiniciar", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 30);
+            } else if (gameState === 'WIN') {
+                ctx.fillStyle = 'rgba(0, 100, 0, 0.7)';
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+                ctx.fillStyle = COLORS.TEXT;
+                ctx.font = '12px Press Start 2P';
+                ctx.textAlign = 'center';
+                ctx.fillText("MISION CUMPLIDA", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+                ctx.font = '8px Press Start 2P';
+                ctx.fillText("Presiona ESPACIO para reiniciar", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 30);
+            }
+        }
+
+        function resetGame() {
+            uriel.x = TILE_SIZE * 12; // Posición de inicio
+            uriel.y = TILE_SIZE * 3;
+            uriel.health = uriel.maxHealth;
+            uriel.isAlive = true;
+            uriel.direction = 'down';
+            
+            // Restablecer el boss
+            boss.health = boss.maxHealth;
+            boss.isAlive = true;
+            boss.x = TILE_SIZE * 12;
+            boss.y = TILE_SIZE * 85; // Nueva posición inicial en la pantalla 3
+
+            // Restablecer cámara
+            cameraX = 0;
+            cameraY = 0;
+
+            updateHealthBar();
+        }
+
+        // Bucle Principal del Juego (Game Loop)
+        function gameLoop(timestamp) {
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            // Acumular tiempo para controlar la animación (que es a 10 FPS)
+            gameTime += deltaTime; 
+
+            // Actualizar lógica (a la tasa de refresh del navegador)
+            update();
+
+            // Dibujar a una velocidad constante (o menos frecuente para pixel art)
+            if (gameTime >= 1000 / FPS) {
+                draw();
+                frameCounter = (frameCounter + 1) % 60; // Ciclo de 60 frames
+                gameTime = 0;
+            }
+
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Inicialización
+        window.onload = function () {
+            // Asegúrate de que el canvas tenga las dimensiones correctas
+            canvas.width = CANVAS_WIDTH;
+            canvas.height = CANVAS_HEIGHT;
+
+            // Mostrar el mensaje inicial al cargar (Zelda intro)
+            showMessage("La Princesa Aylin ha sido capturada por el Guardián de Piedra. ¡Uriel, eres nuestra única esperanza! Presiona ESPACIO para comenzar tu misión.");
+
+            // Iniciar el bucle del juego
+            requestAnimationFrame(gameLoop);
+        };
+    </script>
+</body>
+</html>
